@@ -6,7 +6,7 @@ description = "A music player in the way of iTunes (of the Intel Macs) and Rhyth
 license = "MIT"
 
 [dependencies]
-casement = { version = "0.1.0", path = "../casement/crates/casement" }
+casement = { version = "0.1.0", git = "https://github.com/gboncoffee/casement" }
 lofty = "0.26.0"
 percent-encoding = "2.3.2"
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "symphonia-mp3", "symphonia-flac", "symphonia-aac", "symphonia-isomp4", "symphonia-vorbis", "symphonia-wav"] }
