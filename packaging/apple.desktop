@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Apple
+GenericName=Music Player
+Comment=Play and organize your music library
+Exec=apple
+Icon=apple
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;player;audio;mp3;flac;playlist;library;
+StartupNotify=true
+StartupWMClass=apple

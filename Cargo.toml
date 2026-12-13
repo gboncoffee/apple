@@ -1,0 +1,16 @@
+[package]
+name = "apple"
+version = "0.1.0"
+edition = "2024"
+description = "A music player in the way of iTunes (of the Intel Macs) and Rhythmbox, drawn by casement"
+license = "MIT"
+
+[dependencies]
+casement = { version = "0.1.0", path = "../casement/crates/casement" }
+lofty = "0.26.0"
+percent-encoding = "2.3.2"
+rodio = { version = "0.23.0", default-features = false, features = ["playback", "symphonia-mp3", "symphonia-flac", "symphonia-aac", "symphonia-isomp4", "symphonia-vorbis", "symphonia-wav"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+walkdir = "2"
+zbus = "5"
