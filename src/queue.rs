@@ -1,6 +1,6 @@
-//! What plays next. As iTunes does, playing a song from a list plays the
-//! rest of that list after it (in shuffled order, when shuffling); songs the
-//! user put "up next" come before the rest.
+//! What plays next: the list of songs played (a song, the songs selected,
+//! an artist, an album, a playlist), in shuffled order when shuffling;
+//! songs the user put "up next" come before the rest of it.
 
 use std::collections::VecDeque;
 

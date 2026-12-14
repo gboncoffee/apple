@@ -99,12 +99,8 @@ impl Apple {
         if response.clicked() {
             self.select_source(source);
         }
-        if response.double_clicked()
-            && let Source::Playlist(i) = source
-        {
-            self.rename = Some((i, Field::focused_with(label)));
-        }
-        let mut act = None;
+        // A double click plays it, all of it (as one on an artist or album).
+        let mut act = (response.double_clicked() && !renaming).then_some(Act::Play);
         response.context_menu(|ui| {
             if self.text.menu_item(ui, "Play", None) {
                 act = Some(Act::Play);
@@ -122,7 +118,7 @@ impl Apple {
             Some(Act::Play) => {
                 self.select_source(source);
                 self.make_view();
-                self.play_row(0);
+                self.play_list();
             }
             Some(Act::Rename) => {
                 if let Source::Playlist(i) = source {

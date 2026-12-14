@@ -80,11 +80,10 @@ impl Apple {
                 }
                 Col::Album => self.browse.album = value,
             }
-            self.selected.clear();
-            self.anchor = None;
+            self.deselect();
             self.make_view();
             if play {
-                self.play_row(0);
+                self.play_list();
             }
         }
     }

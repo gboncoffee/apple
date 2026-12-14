@@ -2,7 +2,6 @@
 //! widen, by their edges), rows to select, play, rate, drag to playlists,
 //! and a menu of what to do with them.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 
 use casement::egui::{self, Align2, CursorIcon, Id, Rect, ScrollArea, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
@@ -208,36 +207,40 @@ impl Apple {
         let t = &self.lib.tracks[row.track];
         scene::record_item(&painter, Item::new(Role::Row, format!("{} — {} — {}", t.title, t.artist, t.album), rect).selected(selected));
 
-        if response.clicked() {
-            let m = ui.input(|i| i.modifiers);
-            if m.shift {
-                let from = self.anchor.unwrap_or(i);
-                let (a, b) = (from.min(i), from.max(i));
-                if !m.command {
-                    self.selected.clear();
+        if response.double_clicked() {
+            // The song alone, or the songs selected with it, when its first
+            // click narrowed them to it.
+            match self.narrowed.take() {
+                Some((track, many)) if track == row.track => {
+                    self.selected = many;
+                    self.play_selection(Some(row.track));
                 }
-                self.selected.extend(self.view.rows[a..=b].iter().map(|r| r.track));
+                _ => self.play(&[row.track], 0),
+            }
+        } else if response.clicked() {
+            let m = ui.input(|i| i.modifiers);
+            self.narrowed = None;
+            if m.shift {
+                self.select_range(i, m.command);
             } else if m.command {
                 if !self.selected.remove(&row.track) {
                     self.selected.insert(row.track);
                 }
                 self.anchor = Some(i);
+                self.cursor = Some(i);
             } else {
-                self.selected = HashSet::from([row.track]);
-                self.anchor = Some(i);
+                if selected && self.selected.len() > 1 {
+                    self.narrowed = Some((row.track, std::mem::take(&mut self.selected)));
+                }
+                self.select_row(i);
             }
         }
-        if response.double_clicked() {
-            self.play_row(i);
-        }
         if response.secondary_clicked() && !selected {
-            self.selected = HashSet::from([row.track]);
-            self.anchor = Some(i);
+            self.select_row(i);
         }
         if response.drag_started() {
             if !self.selected.contains(&row.track) {
-                self.selected = HashSet::from([row.track]);
-                self.anchor = Some(i);
+                self.select_row(i);
             }
             self.drag = Some(self.selected_paths());
         }
@@ -280,7 +283,7 @@ impl Apple {
     fn act(&mut self, act: Act) {
         let paths: Vec<PathBuf> = self.selected_paths();
         match act {
-            Act::Play => self.play_selection(),
+            Act::Play => self.play_selection(None),
             Act::PlayNext => self.up_next(paths, true),
             Act::AddToUpNext => self.up_next(paths, false),
             Act::AddTo(i) => self.add_to_playlist(i, paths),

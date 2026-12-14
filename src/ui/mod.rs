@@ -76,6 +76,12 @@ pub struct Apple {
     pub selected: HashSet<usize>,
     /// The row a selection with Shift extends from.
     anchor: Option<usize>,
+    /// The row the arrows move from (the other end of a selection with
+    /// Shift).
+    cursor: Option<usize>,
+    /// A selection of many songs a click narrowed to one of them (that
+    /// song, and the selection as it was): a double click on it plays them.
+    narrowed: Option<(usize, HashSet<usize>)>,
     /// The playlist being renamed, and its name as typed.
     rename: Option<(usize, Field)>,
     /// The songs being dragged.
@@ -129,6 +135,8 @@ impl Apple {
             stale: true,
             selected: HashSet::new(),
             anchor: None,
+            cursor: None,
+            narrowed: None,
             rename: None,
             drag: None,
             drop_targets: vec![],
@@ -208,8 +216,7 @@ impl Apple {
             self.source = source;
             self.browse = Browse::default();
             self.list_sort = None;
-            self.selected.clear();
-            self.anchor = None;
+            self.deselect();
             self.invalidate();
         }
     }
@@ -246,8 +253,7 @@ impl Apple {
                 eprintln!("apple: {e}");
             }
             self.lib = Lib::new(tracks);
-            self.selected.clear();
-            self.anchor = None;
+            self.deselect();
             self.invalidate();
         }
         let status = self.controls.lock().status.clone();
@@ -289,28 +295,43 @@ impl Apple {
         self.selected_rows().iter().map(|r| self.lib.tracks[r.track].path.clone()).collect()
     }
 
-    /// Plays the list shown from its row `i`.
-    fn play_row(&mut self, i: usize) {
-        if i >= self.view.rows.len() {
+    /// Plays `tracks` (of the library) from the `from`th, in place of all
+    /// the queue had (the songs up next too).
+    fn play(&mut self, tracks: &[usize], from: usize) {
+        if from >= tracks.len() {
             return;
         }
         {
-            let list: Vec<Track> = self.view.rows.iter().map(|r| self.lib.tracks[r.track].clone()).collect();
-            self.controls.lock().queue.start(list, i);
+            let list: Vec<Track> = tracks.iter().map(|&t| self.lib.tracks[t].clone()).collect();
+            let mut s = self.controls.lock();
+            s.queue.up_next.clear();
+            s.queue.start(list, from);
         }
         self.controls.send(Command::PlayCurrent);
         self.invalidate();
     }
 
-    /// Plays the first song selected, or the list from its start.
-    fn play_selection(&mut self) {
-        let first = self.view.rows.iter().position(|r| self.selected.contains(&r.track)).unwrap_or(0);
-        self.play_row(first);
+    /// Plays all of the list shown (an artist, an album, a playlist).
+    fn play_list(&mut self) {
+        let tracks: Vec<usize> = self.view.rows.iter().map(|r| r.track).collect();
+        self.play(&tracks, 0);
+    }
+
+    /// Plays the songs selected, from `from` (one of them) or their first;
+    /// all of the list shown, when none is.
+    fn play_selection(&mut self, from: Option<usize>) {
+        let tracks: Vec<usize> = self.selected_rows().iter().map(|r| r.track).collect();
+        if tracks.is_empty() {
+            self.play_list();
+        } else {
+            let at = from.and_then(|f| tracks.iter().position(|&t| t == f)).unwrap_or(0);
+            self.play(&tracks, at);
+        }
     }
 
     fn toggle(&mut self) {
         let idle = self.status.state == State::Stopped && self.controls.lock().queue.current().is_none();
-        if idle { self.play_selection() } else { self.controls.send(Command::Toggle) }
+        if idle { self.play_selection(None) } else { self.controls.send(Command::Toggle) }
     }
 
     fn set_volume(&mut self, v: f32) {
@@ -429,8 +450,7 @@ impl Apple {
             self.make_view();
         }
         if let Some(i) = self.view.rows.iter().position(|r| r.track == track) {
-            self.selected = HashSet::from([track]);
-            self.anchor = Some(i);
+            self.select_row(i);
             self.scroll_to = Some(i);
         }
     }
@@ -439,19 +459,44 @@ impl Apple {
         self.selected = self.view.rows.iter().map(|r| r.track).collect();
     }
 
-    /// Moves the selection a row up or down (extending it, with Shift).
+    fn deselect(&mut self) {
+        self.selected.clear();
+        self.anchor = None;
+        self.cursor = None;
+        self.narrowed = None;
+    }
+
+    /// Selects the row `i` alone (Shift and the arrows go from it).
+    pub(super) fn select_row(&mut self, i: usize) {
+        self.selected = HashSet::from([self.view.rows[i].track]);
+        self.anchor = Some(i);
+        self.cursor = Some(i);
+    }
+
+    /// Selects the rows from the anchor to `i` (with those selected, when
+    /// `add`); the arrows go from `i`.
+    pub(super) fn select_range(&mut self, i: usize, add: bool) {
+        let last = self.view.rows.len().saturating_sub(1);
+        let anchor = self.anchor.unwrap_or(i).min(last);
+        let (a, b) = (anchor.min(i), anchor.max(i));
+        if !add {
+            self.selected.clear();
+        }
+        self.selected.extend(self.view.rows[a..=b].iter().map(|r| r.track));
+        self.anchor = Some(anchor);
+        self.cursor = Some(i);
+    }
+
+    /// Moves a row up or down: selects it alone, or (with Shift) the rows
+    /// from the anchor to it.
     fn move_selection(&mut self, delta: i32, extend: bool) {
         if self.view.rows.is_empty() {
             return;
         }
         let last = self.view.rows.len() as i32 - 1;
-        let from = self.anchor.map_or(if delta > 0 { -1 } else { last + 1 }, |a| a as i32);
+        let from = self.cursor.map_or(if delta > 0 { -1 } else { last + 1 }, |c| (c as i32).min(last));
         let to = (from + delta).clamp(0, last) as usize;
-        if !extend {
-            self.selected.clear();
-        }
-        self.selected.insert(self.view.rows[to].track);
-        self.anchor = Some(to);
+        if extend { self.select_range(to, false) } else { self.select_row(to) }
         self.scroll_to = Some(to);
     }
 
@@ -510,10 +555,17 @@ impl Apple {
             self.toggle();
         }
         if k(Modifiers::NONE, Key::Enter) {
-            self.play_selection();
+            self.play_selection(None);
         }
         if k(cmd, Key::A) {
             self.select_all();
+        }
+        // With Shift first: a key without it takes one with it too.
+        if k(Modifiers::SHIFT, Key::ArrowDown) {
+            self.move_selection(1, true);
+        }
+        if k(Modifiers::SHIFT, Key::ArrowUp) {
+            self.move_selection(-1, true);
         }
         if k(Modifiers::NONE, Key::ArrowDown) {
             self.move_selection(1, false);
@@ -521,22 +573,12 @@ impl Apple {
         if k(Modifiers::NONE, Key::ArrowUp) {
             self.move_selection(-1, false);
         }
-        if k(Modifiers::SHIFT, Key::ArrowDown) {
-            self.move_selection(1, true);
-        }
-        if k(Modifiers::SHIFT, Key::ArrowUp) {
-            self.move_selection(-1, true);
-        }
         if k(Modifiers::NONE, Key::Delete) || k(Modifiers::NONE, Key::Backspace) {
             self.remove_selected();
         }
-        if k(Modifiers::NONE, Key::Escape) {
-            if self.party {
-                self.party = false;
-            } else if !self.search.text.is_empty() {
-                self.search.text.clear();
-                self.invalidate();
-            }
+        // Escape closes a menu open, if one is (egui sees to that).
+        if !egui::Popup::is_any_open(ui.ctx()) && k(Modifiers::NONE, Key::Escape) {
+            self.party = !self.party;
         }
     }
 
@@ -601,8 +643,8 @@ impl Apple {
                     actions.push("queue");
                 }
                 ui.separator();
-                let (label, key) = if party { ("Leave Party Mode", Some("Esc")) } else { ("Party Mode", None) };
-                if text.menu_item(ui, label, key) {
+                let label = if party { "Leave Party Mode" } else { "Party Mode" };
+                if text.menu_item(ui, label, Some("Esc")) {
                     actions.push("party");
                 }
             });
@@ -855,6 +897,20 @@ mod tests {
         (app, rx)
     }
 
+    fn double(target: &str) -> Action {
+        Action::Click { target: Target::Text(target.into()), button: PointerButton::Primary, count: 2, modifiers: Modifiers::NONE }
+    }
+
+    fn ctrl_click(target: &str) -> Action {
+        Action::Click { target: Target::Text(target.into()), button: PointerButton::Primary, count: 1, modifiers: Modifiers::COMMAND }
+    }
+
+    /// The titles of the song playing and of those after it.
+    fn queued(app: &Apple) -> Vec<String> {
+        let s = app.controls.lock();
+        s.queue.current().into_iter().chain(s.queue.upcoming(100).iter()).map(|t| t.title.clone()).collect()
+    }
+
     fn songs(d: &Driver) -> Vec<String> {
         let in_queue = |t: &str| t.starts_with("playing: ") || t.starts_with("next: ");
         d.scene().items.iter().filter(|i| i.role == casement::Role::Row && i.text.contains(" — ") && !in_queue(&i.text)).map(|i| i.text.clone()).collect()
@@ -878,8 +934,7 @@ mod tests {
         d.frame(vec![], &mut frame);
         assert_eq!(songs(&d), ["Shoot to Thrill — AC-DC — Back in Black"], "{}", d.snapshot());
 
-        let double = Action::Click { target: Target::Text("Shoot to Thrill".into()), button: PointerButton::Primary, count: 2, modifiers: Modifiers::NONE };
-        d.act(&double, &mut frame).unwrap();
+        d.act(&double("Shoot to Thrill"), &mut frame).unwrap();
         drop(frame);
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Command::PlayCurrent]);
         assert_eq!(app.controls.lock().queue.current().map(|t| t.title.clone()).as_deref(), Some("Shoot to Thrill"));
@@ -895,16 +950,14 @@ mod tests {
         assert!(d.snapshot().contains("Up Next: 0 songs"), "{}", d.snapshot());
         assert!(d.snapshot().contains("visualizer: "), "{}", d.snapshot());
         assert!(!d.snapshot().contains("Genres"), "{}", d.snapshot());
-        let double = Action::Click { target: Target::Text("Hells Bells".into()), button: PointerButton::Primary, count: 2, modifiers: Modifiers::NONE };
-        d.act(&double, &mut frame).unwrap();
+        d.act(&double("row:All (2 Artists)"), &mut frame).unwrap();
         d.frame(vec![], &mut frame);
         let snap = d.snapshot();
         assert!(snap.contains("row \"playing: Hells Bells — AC-DC\" [selected]"), "{snap}");
         assert!(snap.contains("row \"next: Shoot to Thrill — AC-DC\""), "{snap}");
         assert!(snap.contains("Up Next: 2 songs"), "{snap}");
         // A double click on a song up next plays it, dropping those before.
-        let double = Action::Click { target: Target::Text("next: Shoot to Thrill".into()), button: PointerButton::Primary, count: 2, modifiers: Modifiers::NONE };
-        d.act(&double, &mut frame).unwrap();
+        d.act(&double("next: Shoot to Thrill"), &mut frame).unwrap();
         d.frame(vec![], &mut frame);
         assert!(d.snapshot().contains("Up Next: 1 song"), "{}", d.snapshot());
         d.click_text("clear up next", &mut frame).unwrap();
@@ -958,6 +1011,119 @@ mod tests {
         d.frame(vec![], &mut frame);
         let snap = d.snapshot();
         assert!(!snap.contains("party:") && snap.contains("Artists"), "{snap}");
+    }
+
+    #[test]
+    fn a_double_click_on_a_song_plays_it_alone_in_place_of_the_queue() {
+        let (mut app, _rx) = apple();
+        app.controls.lock().queue.up_next.push_back(app.lib.tracks[2].clone());
+        let mut d = Driver::with_size(vec2(1280.0, 800.0));
+        let mut frame = |ui: &mut Ui| app.frame(ui);
+        d.frame(vec![], &mut frame);
+        d.frame(vec![], &mut frame);
+        d.act(&double("Hells Bells"), &mut frame).unwrap();
+        d.frame(vec![], &mut frame);
+        assert!(d.snapshot().contains("Up Next: 0 songs"), "{}", d.snapshot());
+        drop(frame);
+        assert_eq!(queued(&app), ["Hells Bells"]);
+    }
+
+    #[test]
+    fn the_songs_selected_play_together() {
+        let (mut app, _rx) = apple();
+        let mut d = Driver::with_size(vec2(1280.0, 800.0));
+        let mut frame = |ui: &mut Ui| app.frame(ui);
+        d.frame(vec![], &mut frame);
+        d.frame(vec![], &mut frame);
+        d.click_text("Hells Bells", &mut frame).unwrap();
+        d.act(&ctrl_click("Big in Japan"), &mut frame).unwrap();
+        d.keys(&["Enter"], &mut frame).unwrap();
+        drop(frame);
+        assert_eq!(queued(&app), ["Hells Bells", "Big in Japan"]);
+
+        // A double click on one of them plays them all, from it.
+        let japan = "row:Big in Japan — Alphaville — Forever Young";
+        let mut frame = |ui: &mut Ui| app.frame(ui);
+        d.click_text("Shoot to Thrill", &mut frame).unwrap();
+        d.act(&ctrl_click(japan), &mut frame).unwrap();
+        d.act(&double(japan), &mut frame).unwrap();
+        d.frame(vec![], &mut frame);
+        drop(frame);
+        assert_eq!(queued(&app), ["Big in Japan"]);
+        assert_eq!(app.selected.len(), 2, "the selection stays");
+        let back = app.controls.lock().queue.back().map(|t| t.title);
+        assert_eq!(back.as_deref(), Some("Shoot to Thrill"), "the songs selected before it come before it");
+    }
+
+    #[test]
+    fn shift_and_the_arrows_select_the_rows_from_where_they_began() {
+        let (mut app, _rx) = apple();
+        let mut d = Driver::with_size(vec2(1280.0, 800.0));
+        let mut frame = |ui: &mut Ui| app.frame(ui);
+        d.frame(vec![], &mut frame);
+        d.frame(vec![], &mut frame);
+        d.click_text("Hells Bells", &mut frame).unwrap();
+        d.keys(&["Shift+Down", "Shift+Down"], &mut frame).unwrap();
+        drop(frame);
+        assert_eq!(app.selected.len(), 3);
+        let mut frame = |ui: &mut Ui| app.frame(ui);
+        d.keys(&["Shift+Up"], &mut frame).unwrap();
+        drop(frame);
+        assert_eq!(app.selected.len(), 2, "going back, the selection shrinks");
+        let mut frame = |ui: &mut Ui| app.frame(ui);
+        d.keys(&["Enter"], &mut frame).unwrap();
+        drop(frame);
+        assert_eq!(queued(&app), ["Hells Bells", "Shoot to Thrill"]);
+
+        // Up from the start: the rows above it.
+        let mut frame = |ui: &mut Ui| app.frame(ui);
+        d.click_text("Shoot to Thrill — AC-DC — Back in Black", &mut frame).unwrap();
+        d.keys(&["Shift+Up"], &mut frame).unwrap();
+        drop(frame);
+        assert_eq!(app.selected, HashSet::from([0, 1]));
+        // Without Shift, a row alone.
+        let mut frame = |ui: &mut Ui| app.frame(ui);
+        d.keys(&["Down"], &mut frame).unwrap();
+        drop(frame);
+        assert_eq!(app.selected, HashSet::from([1]));
+    }
+
+    #[test]
+    fn a_double_click_on_a_playlist_plays_it() {
+        let (mut app, rx) = apple();
+        app.store.playlists[0].tracks = vec![app.lib.tracks[2].path.clone(), app.lib.tracks[0].path.clone()];
+        let mut d = Driver::with_size(vec2(1280.0, 800.0));
+        let mut frame = |ui: &mut Ui| app.frame(ui);
+        d.frame(vec![], &mut frame);
+        d.act(&double("row:Mix"), &mut frame).unwrap();
+        d.frame(vec![], &mut frame);
+        assert!(!d.snapshot().contains("playlist name"), "it is not renamed: {}", d.snapshot());
+        drop(frame);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Command::PlayCurrent]);
+        assert_eq!(queued(&app), ["Big in Japan", "Hells Bells"]);
+    }
+
+    #[test]
+    fn escape_shows_party_mode_and_leaves_it_but_first_closes_a_menu() {
+        let (mut app, _rx) = apple();
+        let mut d = Driver::with_size(vec2(1280.0, 800.0));
+        let mut frame = |ui: &mut Ui| app.frame(ui);
+        d.frame(vec![], &mut frame);
+        d.frame(vec![], &mut frame);
+        d.keys(&["Escape"], &mut frame).unwrap();
+        d.frame(vec![], &mut frame);
+        assert!(d.snapshot().contains("party: Nothing is playing"), "{}", d.snapshot());
+        d.keys(&["Escape"], &mut frame).unwrap();
+        d.frame(vec![], &mut frame);
+        assert!(!d.snapshot().contains("party:"), "{}", d.snapshot());
+
+        d.right_click_text("Hells Bells", &mut frame).unwrap();
+        d.frame(vec![], &mut frame);
+        assert!(d.snapshot().contains("Add to Up Next"), "{}", d.snapshot());
+        d.keys(&["Escape"], &mut frame).unwrap();
+        d.frame(vec![], &mut frame);
+        let snap = d.snapshot();
+        assert!(!snap.contains("Add to Up Next") && !snap.contains("party:"), "{snap}");
     }
 
     #[test]
