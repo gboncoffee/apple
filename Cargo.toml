@@ -12,5 +12,6 @@ percent-encoding = "2.3.2"
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "symphonia-mp3", "symphonia-flac", "symphonia-aac", "symphonia-isomp4", "symphonia-vorbis", "symphonia-wav"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+ureq = "3.6.0"
 walkdir = "2"
 zbus = "5"

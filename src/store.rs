@@ -42,10 +42,17 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| format!("cannot replace {}: {e}", path.display()))
 }
 
-/// The folders the library is read from.
+/// The folders the library is read from, and whether album art missing
+/// is looked up on the network.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
     pub music_dirs: Vec<PathBuf>,
+    #[serde(default = "yes")]
+    pub download_art: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Config {
@@ -60,7 +67,7 @@ impl Config {
         if let Some(c) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
             return c;
         }
-        let c = Config { music_dirs: vec![music_dir()] };
+        let c = Config { music_dirs: vec![music_dir()], download_art: true };
         let _ = write_atomic(&path, &serde_json::to_vec_pretty(&c).unwrap_or_default());
         c
     }

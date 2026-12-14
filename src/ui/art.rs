@@ -1,4 +1,5 @@
-//! Album art: the picture of a song's album, from its folder or its tags.
+//! Album art: the picture of a song's album, from its folder or its tags,
+//! or else from the network.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -12,10 +13,12 @@ const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp"];
 #[derive(Default)]
 pub struct Art {
     found: HashMap<PathBuf, Option<PathBuf>>,
+    /// The `online::generation` the art not found was looked for at.
+    generation: u64,
 }
 
 /// Letters and digits only, lowercase: names compared loosely.
-fn loose(s: &str) -> String {
+pub(crate) fn loose(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
@@ -23,12 +26,18 @@ impl Art {
     /// The file of the picture of `track`'s album, if it has one: a picture
     /// named as the song, or as its album, or `cover`/`folder`/`front`, or
     /// the only one, in its folder; else the one in its tags (written to
-    /// the cache once).
+    /// the cache once); else the one found on the network (looked up in the
+    /// background: songs with none are looked at again when one comes).
     pub fn of(&mut self, track: &Track) -> Option<PathBuf> {
+        let generation = crate::online::generation();
+        if generation != self.generation {
+            self.found.retain(|_, f| f.is_some());
+            self.generation = generation;
+        }
         if let Some(f) = self.found.get(&track.path) {
             return f.clone();
         }
-        let found = in_folder(track).or_else(|| embedded(&track.path));
+        let found = in_folder(track).or_else(|| embedded(&track.path)).or_else(|| crate::online::find(track));
         self.found.insert(track.path.clone(), found.clone());
         found
     }

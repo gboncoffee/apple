@@ -5,6 +5,7 @@ mod engine;
 mod import;
 mod library;
 mod mpris;
+mod online;
 mod queue;
 mod spectrum;
 mod store;
@@ -41,7 +42,8 @@ fn main() -> Result<(), String> {
     let settings = store.settings.clone();
     let shared = Arc::new(Mutex::new(Shared { queue: Queue::new(settings.shuffle, settings.repeat), ..Shared::default() }));
     let notify = Arc::new(Notify::default());
-    let controls = engine::spawn(shared, notify, settings.volume);
+    let controls = engine::spawn(shared, notify.clone(), settings.volume);
+    online::start(notify, config.download_art);
     mpris::spawn(controls.clone());
 
     let text = casement::Text::system()?;

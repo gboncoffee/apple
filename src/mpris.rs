@@ -47,7 +47,8 @@ fn serve(controls: Controls) -> zbus::Result<()> {
             if now.state != last.state {
                 player.playback_status_changed(e).await?;
             }
-            if now.track != last.track {
+            // A new song, or a picture found on the network for it.
+            if now.track != last.track || now.art != last.art {
                 player.metadata_changed(e).await?;
             }
             if (now.volume - last.volume).abs() > 1e-3 {
@@ -80,6 +81,8 @@ struct Seen {
     volume: f32,
     shuffle: bool,
     repeat: Repeat,
+    /// How many pictures were found on the network.
+    art: u64,
 }
 
 impl Seen {
@@ -92,6 +95,7 @@ impl Seen {
             volume: s.status.volume,
             shuffle: s.queue.shuffle(),
             repeat: s.queue.repeat,
+            art: crate::online::generation(),
         }
     }
 }
